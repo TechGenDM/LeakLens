@@ -75,6 +75,10 @@ export interface AuditSummary {
 export interface AuditResponse {
   source: string;
   execution_mode: string;
+  models?: {
+    classifier: string;
+    regressor: string;
+  };
   rows_processed: number;
   inference_ms: number;
   total_latency_ms: number;

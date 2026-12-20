@@ -173,7 +173,7 @@ export default function Home() {
         onSelectPersona={handleSelectPersona}
         onUploadCsv={handleUploadCsv}
         onOpenXRay={() => setIsXRayOpen(true)}
-        executionMode={auditData?.execution_mode || "LOCAL OPEN-WEIGHTS (TabPFN-3.5)"}
+        executionMode={auditData?.execution_mode || "MODEL: AWAITING AUDIT"}
         inferenceMs={auditData?.inference_ms || 0}
         rowsAnalyzed={auditData?.rows_processed || 0}
         isLoading={isLoading}
@@ -203,6 +203,7 @@ export default function Home() {
         monthlyRecurringBurn={monthlyRecurringBurn}
         reclaimedAnnualCash={reclaimedAnnualCash}
         threeYearCompoundedSaved={auditData?.summary.three_year_compounded_savings || 0}
+        classifierLabel={auditData?.models?.classifier}
       />
 
       {/* 3. Main 12-Column Swiss Grid Architecture */}
@@ -245,8 +246,9 @@ export default function Home() {
         onClose={() => setIsXRayOpen(false)}
         rowsAnalyzed={auditData?.rows_processed || 0}
         inferenceMs={auditData?.inference_ms || 0}
-        executionMode={auditData?.execution_mode || "LOCAL OPEN-WEIGHTS (TabPFN-3.5)"}
+        executionMode={auditData?.execution_mode || "MODEL: AWAITING AUDIT"}
         currentPersona={currentPersona}
+        classifierLabel={auditData?.models?.classifier}
       />
     </div>
   );

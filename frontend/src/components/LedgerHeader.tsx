@@ -53,7 +53,7 @@ export const LedgerHeader: React.FC<LedgerHeaderProps> = ({
           <div className="hidden sm:flex items-center gap-1.5 pl-3 border-l border-[#DFDBD0] text-[11px] font-mono tracking-wider text-[#5A5D64] uppercase tabular-nums">
             <span className="flex items-center gap-1 bg-[#EFECE4] px-2 py-0.5 rounded-[3px] border border-[#DFDBD0]/70">
               <Cpu className="w-3 h-3 text-[#111315]" />
-              <span className="text-[#111315] font-semibold">{executionMode || "LOCAL OPEN-WEIGHTS (TabPFN-3.5)"}</span>
+              <span className="text-[#111315] font-semibold">{executionMode || "MODEL: AWAITING AUDIT"}</span>
             </span>
 
             <span className="flex items-center gap-1 bg-[#EFECE4] px-2 py-0.5 rounded-[3px] border border-[#DFDBD0]/70">

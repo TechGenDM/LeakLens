@@ -357,7 +357,7 @@ export const AuditLedgerTable: React.FC<AuditLedgerTableProps> = ({
                       <span
                         className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded-[2px] border tabular-nums uppercase flex items-center gap-1 cursor-help ${riskBadgeColor}`}
                       >
-                        {isSubscription ? `TabPFN Risk: ${riskPct.toFixed(1)}%` : "ESSENTIAL EXPENSE"}
+                        {isSubscription ? `Leak Risk: ${riskPct.toFixed(1)}%` : "ESSENTIAL EXPENSE"}
                         {isSubscription && <HelpCircle className="w-2.5 h-2.5 opacity-60" />}
                       </span>
 
@@ -365,7 +365,7 @@ export const AuditLedgerTable: React.FC<AuditLedgerTableProps> = ({
                       {hoveredBadgeMerchant === merchant.merchant_name && merchant.tabpfn_features && isSubscription && (
                         <div className="absolute left-0 bottom-full mb-1.5 z-50 w-72 p-3 bg-[#111315] text-[#FDFCF9] rounded-[4px] shadow-xl text-[10px] font-mono space-y-1.5 border border-[#DFDBD0]/30 pointer-events-none">
                           <div className="flex items-center justify-between pb-1 border-b border-[#DFDBD0]/20 text-[#DFDBD0]">
-                            <span className="font-bold text-[#FDFCF9]">TabPFN-3.5 IN-CONTEXT VECTOR</span>
+                            <span className="font-bold text-[#FDFCF9]">CLASSIFIER FEATURE VECTOR</span>
                             <span className="text-[#0D6E52]">PRIOR EMBEDDING</span>
                           </div>
                           <div className="grid grid-cols-2 gap-x-2 gap-y-1 pt-0.5 text-[10px]">
