@@ -22,8 +22,8 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "LeakLens // Swiss Editorial Financial Instrument",
-  description: "Open-weight subscription leak detection and 90-day cash runway simulator powered by TabPFN-3.5.",
+  title: "LeakLens: find forgotten subscriptions",
+  description: "Upload a bank statement and LeakLens spots forgotten subscriptions, price hikes and double charges, then helps you cancel them.",
 };
 
 export default function RootLayout({

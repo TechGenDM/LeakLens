@@ -36,9 +36,12 @@ export const ArchitectureModal: React.FC<ArchitectureModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#111315]/60 backdrop-blur-xs animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#111315]/60" onClick={onClose}>
       {/* Modal Dialog Container */}
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="how-it-works-title"
         className="w-full max-w-4xl bg-[#FDFCF9] border border-[#DFDBD0] shadow-2xl rounded-[4px] overflow-hidden flex flex-col max-h-[90vh] font-sans text-[#111315]"
         onClick={(e) => e.stopPropagation()}
       >
@@ -48,15 +51,12 @@ export const ArchitectureModal: React.FC<ArchitectureModalProps> = ({
             <span className="w-2.5 h-2.5 rounded-full bg-[#0D6E52] animate-pulse" />
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="font-serif italic text-2xl tracking-tight text-[#111315]">
-                  Architecture & Open-Weights X-Ray
+                <h2 id="how-it-works-title" className="font-serif text-2xl tracking-tight text-[#111315]">
+                  How LeakLens works
                 </h2>
-                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-[2px] bg-[#EFECE4] text-[#111315] border border-[#DFDBD0]">
-                  SYSTEM SPEC // v3.5
-                </span>
               </div>
-              <p className="text-xs font-mono text-[#5A5D64] mt-0.5">
-                Three-Layer Neuro-Symbolic Audit Architecture for Tabular Statement Intelligence
+              <p className="text-sm text-[#5A5D64] mt-0.5">
+                Plain words first, technical details below.
               </p>
             </div>
           </div>
@@ -65,7 +65,7 @@ export const ArchitectureModal: React.FC<ArchitectureModalProps> = ({
             type="button"
             onClick={onClose}
             className="p-1.5 text-[#5A5D64] hover:text-[#111315] hover:bg-[#EFECE4] rounded-[3px] border border-transparent hover:border-[#DFDBD0] transition-colors cursor-pointer"
-            title="Close X-Ray (Esc)"
+            aria-label="Close"
           >
             <X className="w-5 h-5" />
           </button>
@@ -108,8 +108,31 @@ export const ArchitectureModal: React.FC<ArchitectureModalProps> = ({
 
         {/* Scrollable Architectural Content */}
         <div className="p-6 overflow-y-auto space-y-6 divide-y divide-[#DFDBD0]">
-          {/* Layer 1: Deterministic Pandas Rules */}
+          {/* Plain-English summary for first-time visitors */}
           <div className="space-y-3 pt-0">
+            <h3 className="text-base font-bold text-[#111315]">In plain words</h3>
+            <ol className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm text-[#2C2F33] leading-relaxed">
+              <li className="p-3 bg-[#F6F4EE] border border-[#DFDBD0] rounded-[4px]">
+                <b className="block mb-1">1. We group your charges</b>
+                Payments to the same company are put together, and everyday spending like groceries and rent is kept apart from subscriptions.
+              </li>
+              <li className="p-3 bg-[#F6F4EE] border border-[#DFDBD0] rounded-[4px]">
+                <b className="block mb-1">2. We look for warning signs</b>
+                Price rises, double charges, trials that turned paid and subscriptions you may have forgotten. A model scores how sure we are.
+              </li>
+              <li className="p-3 bg-[#F6F4EE] border border-[#DFDBD0] rounded-[4px]">
+                <b className="block mb-1">3. We help you act</b>
+                For anything you pick, we write a cancellation or price email and a calendar reminder before the next charge.
+              </li>
+            </ol>
+            <p className="text-xs text-[#5A5D64] leading-relaxed">
+              Your file is sent to the LeakLens server for analysis and is not saved. Nothing is cancelled for you: you send the emails yourself.
+            </p>
+          </div>
+
+          {/* Layer 1: Deterministic Pandas Rules */}
+          <div className="space-y-3 pt-6">
+            <p className="font-mono text-[11px] tracking-[0.08em] text-[#5A5D64]">TECHNICAL DETAILS</p>
             <div className="flex items-center gap-2">
               <span className="w-6 h-6 rounded-[2px] bg-[#111315] text-[#FDFCF9] font-mono text-xs flex items-center justify-center font-bold">
                 01
@@ -242,9 +265,9 @@ export const ArchitectureModal: React.FC<ArchitectureModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 text-xs font-mono font-bold tracking-wider uppercase bg-[#111315] text-[#FDFCF9] rounded-[3px] hover:bg-[#2A2D32] transition-colors cursor-pointer"
+            className="px-4 py-2 text-sm font-semibold bg-[#111315] text-[#FDFCF9] rounded-[3px] hover:bg-[#2A2D32] transition-colors cursor-pointer"
           >
-            [ ESC / CLOSE X-RAY ]
+            Close
           </button>
         </div>
       </div>

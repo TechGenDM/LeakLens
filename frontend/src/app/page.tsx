@@ -1,254 +1,326 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
-import { LedgerHeader } from "@/components/LedgerHeader";
-import { ExecutiveSummaryBanner } from "@/components/ExecutiveSummaryBanner";
-import { CsvDeconstructTransition } from "@/components/CsvDeconstructTransition";
-import { AuditLedgerTable } from "@/components/AuditLedgerTable";
-import { RunwayForecastChart } from "@/components/RunwayForecastChart";
-import { ActionStudioDrawer } from "@/components/ActionStudioDrawer";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppHeader } from "@/components/AppHeader";
+import { WelcomeScreen } from "@/components/WelcomeScreen";
+import { StepIndicator } from "@/components/StepIndicator";
+import { ResultsSummary } from "@/components/ResultsSummary";
+import { ChargesList, ListTab } from "@/components/ChargesList";
+import { ChargeDetails, DraftKind, DraftState } from "@/components/ChargeDetails";
+import { BalanceChart } from "@/components/BalanceChart";
+import { LoadingCard, ServerErrorCard, FileErrorCard } from "@/components/StatusCards";
 import { ArchitectureModal } from "@/components/ArchitectureModal";
-import { runAuditByPersona, runAuditByFile } from "@/lib/api";
+import { sampleName } from "@/components/samples";
+import { ApiError, draftAction, runAuditByFile, runAuditByPersona, wakeServer } from "@/lib/api";
+import { isSubscription, needsAttention, rank, yearlyCost } from "@/lib/describe";
 import { AuditResponse, MerchantAudit } from "@/types/audit";
-import { AlertCircle } from "lucide-react";
+
+type View = "welcome" | "loading" | "results" | "error";
+
+interface ViewError {
+  kind: "server" | "file";
+  message: string;
+  technical?: string;
+}
+
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 
 export default function Home() {
-  const [currentPersona, setCurrentPersona] = useState<string>("persona_dev");
-  const [auditData, setAuditData] = useState<AuditResponse | null>(null);
-  const [selectedMerchant, setSelectedMerchant] = useState<MerchantAudit | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [isTransitioning, setIsTransitioning] = useState<boolean>(false);
-  const [isXRayOpen, setIsXRayOpen] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<View>("welcome");
+  const [source, setSource] = useState<string | null>(null);
+  const [uploadName, setUploadName] = useState<string | null>(null);
+  const [audit, setAudit] = useState<AuditResponse | null>(null);
+  const [error, setError] = useState<ViewError | null>(null);
+  const [picked, setPicked] = useState<Record<string, boolean>>({});
+  const [selectedName, setSelectedName] = useState<string | null>(null);
+  const [tab, setTab] = useState<ListTab>("attention");
+  const [chartOpen, setChartOpen] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, DraftState>>({});
+  const [howOpen, setHowOpen] = useState(false);
 
-  // Set of merchant names with active kill-switches
-  const [toggledKillSwitches, setToggledKillSwitches] = useState<Record<string, boolean>>({});
+  const fileInput = useRef<HTMLInputElement>(null);
+  const lastFile = useRef<File | null>(null);
+  const requestId = useRef(0);
 
-  // Fetch persona audit from FastAPI backend
-  const loadAudit = useCallback(async (personaId: string) => {
-    setIsLoading(true);
-    setIsTransitioning(true);
-    setError(null);
-
-    const startTime = Date.now();
-    try {
-      const data = await runAuditByPersona(personaId);
-      setAuditData(data);
-      setCurrentPersona(personaId);
-
-      // Auto-toggle top 2 highest-confidence leaks to KILLED on load so simulator is alive immediately
-      const flaggedLeaks = data.merchants
-        .filter((m) => m.is_leak && m.merchant_category === "subscription_or_saas")
-        .sort((a, b) => b.tabpfn_leak_prob - a.tabpfn_leak_prob);
-
-      const initialKilled: Record<string, boolean> = {};
-      flaggedLeaks.slice(0, 2).forEach((m) => {
-        initialKilled[m.merchant_name] = true;
-      });
-      setToggledKillSwitches(initialKilled);
-
-      // Auto-select first flagged leak (or first merchant)
-      const firstLeak = data.merchants.find((m) => m.is_leak) || data.merchants[0] || null;
-      setSelectedMerchant(firstLeak);
-    } catch (err: unknown) {
-      console.error(err);
-      setError(err instanceof Error ? err.message : "Failed to load audit");
-    } finally {
-      setIsLoading(false);
-      // Ensure the scanline animation is visible for at least 550ms
-      const elapsed = Date.now() - startTime;
-      const remaining = Math.max(0, 550 - elapsed);
-      setTimeout(() => {
-        setIsTransitioning(false);
-      }, remaining);
-    }
+  // Start waking a sleeping free-tier server while the visitor reads the welcome screen.
+  useEffect(() => {
+    wakeServer();
   }, []);
 
-  // Auto-load persona_dev on initial mount
-  useEffect(() => {
-    loadAudit("persona_dev");
-  }, [loadAudit]);
+  const showResults = useCallback((data: AuditResponse) => {
+    setAudit(data);
+    setPicked({});
+    setDrafts({});
+    setChartOpen(false);
+    const flagged = data.merchants.filter(needsAttention);
+    setTab(flagged.length ? "attention" : "everything");
+    setSelectedName((flagged[0] ?? data.merchants[0])?.merchant_name ?? null);
+    setView("results");
+  }, []);
 
-  const handleSelectPersona = (personaId: string) => {
-    if (personaId === currentPersona && auditData) return;
-    loadAudit(personaId);
+  const handleFailure = useCallback((err: unknown, isUpload: boolean) => {
+    console.error(err);
+    if (err instanceof ApiError && err.kind === "file") {
+      setError({ kind: "file", message: err.detail || "The file couldn't be read.", technical: err.detail });
+    } else if (err instanceof ApiError && err.kind === "server" && isUpload && err.status && err.status < 500) {
+      setError({ kind: "file", message: err.detail || "The file couldn't be read." });
+    } else {
+      const technical =
+        err instanceof ApiError
+          ? [err.message, err.status ? `HTTP ${err.status}` : null, err.detail].filter(Boolean).join("\n")
+          : String(err);
+      setError({ kind: "server", message: "unreachable", technical });
+    }
+    setView("error");
+  }, []);
+
+  const loadSample = useCallback(
+    async (id: string) => {
+      const mine = ++requestId.current;
+      setSource(id);
+      setUploadName(null);
+      setError(null);
+      setView("loading");
+      window.scrollTo({ top: 0 });
+      try {
+        const data = await runAuditByPersona(id);
+        if (mine === requestId.current) showResults(data);
+      } catch (err) {
+        if (mine === requestId.current) handleFailure(err, false);
+      }
+    },
+    [showResults, handleFailure]
+  );
+
+  const loadFile = useCallback(
+    async (file: File) => {
+      const mine = ++requestId.current;
+      lastFile.current = file;
+      setSource("upload");
+      setUploadName(file.name);
+      setError(null);
+      window.scrollTo({ top: 0 });
+
+      const looksLikeCsv = /\.csv$/i.test(file.name) || file.type === "text/csv";
+      if (!looksLikeCsv) {
+        setError({ kind: "file", message: "That file isn't a CSV. Export your statement as a .csv file and try again." });
+        setView("error");
+        return;
+      }
+      if (file.size > MAX_UPLOAD_BYTES) {
+        setError({ kind: "file", message: "This file is too big. Try a statement covering 3 to 6 months (under 5 MB)." });
+        setView("error");
+        return;
+      }
+
+      setView("loading");
+      try {
+        const data = await runAuditByFile(file);
+        if (mine === requestId.current) showResults(data);
+      } catch (err) {
+        if (mine === requestId.current) handleFailure(err, true);
+      }
+    },
+    [showResults, handleFailure]
+  );
+
+  const retry = () => {
+    if (source === "upload" && lastFile.current) loadFile(lastFile.current);
+    else if (source) loadSample(source);
   };
 
-  const handleUploadCsv = async (file: File) => {
-    setIsLoading(true);
-    setIsTransitioning(true);
+  const goHome = () => {
+    requestId.current++;
+    setView("welcome");
+    setSource(null);
+    setAudit(null);
     setError(null);
-    const startTime = Date.now();
+    setPicked({});
+    window.scrollTo({ top: 0 });
+  };
 
-    try {
-      const data = await runAuditByFile(file);
-      setAuditData(data);
-      setCurrentPersona("custom_upload");
+  const browse = () => fileInput.current?.click();
 
-      // Auto-toggle top 2 highest-confidence leaks to KILLED on load
-      const flaggedLeaks = data.merchants
-        .filter((m) => m.is_leak && m.merchant_category === "subscription_or_saas")
-        .sort((a, b) => b.tabpfn_leak_prob - a.tabpfn_leak_prob);
+  // ---- Derived results data -------------------------------------------------
+  const merchants = useMemo(() => audit?.merchants ?? [], [audit]);
+  const flagged = useMemo(
+    () => merchants.filter(needsAttention).sort((a, b) => yearlyCost(b) - yearlyCost(a)),
+    [merchants]
+  );
+  const everything = useMemo(
+    () => [...merchants].sort((a, b) => rank(a) - rank(b) || yearlyCost(b) - yearlyCost(a)),
+    [merchants]
+  );
+  const fineSubscriptions = useMemo(
+    () => merchants.filter((m) => isSubscription(m) && !m.is_leak),
+    [merchants]
+  );
+  const flaggedYearly = flagged.reduce((sum, m) => sum + yearlyCost(m), 0);
+  const pickedList = flagged.filter((m) => picked[m.merchant_name]);
+  const savingYearly = pickedList.reduce((sum, m) => sum + yearlyCost(m), 0);
+  const selected = merchants.find((m) => m.merchant_name === selectedName) ?? null;
+  const anyEmail = Object.values(drafts).some((d) => d.status !== "loading");
+  const step: 1 | 2 | 3 = anyEmail ? 3 : pickedList.length ? 2 : 1;
 
-      const initialKilled: Record<string, boolean> = {};
-      flaggedLeaks.slice(0, 2).forEach((m) => {
-        initialKilled[m.merchant_name] = true;
-      });
-      setToggledKillSwitches(initialKilled);
+  const toggle = (m: MerchantAudit) => {
+    const nothingPickedYet = !Object.values(picked).some(Boolean);
+    const turningOn = !picked[m.merchant_name];
+    setPicked((prev) => ({ ...prev, [m.merchant_name]: !prev[m.merchant_name] }));
+    // Open the chart the first time something is picked so the effect is visible.
+    if (nothingPickedYet && turningOn) setChartOpen(true);
+  };
 
-      const firstLeak = data.merchants.find((m) => m.is_leak) || data.merchants[0] || null;
-      setSelectedMerchant(firstLeak);
-    } catch (err: unknown) {
-      console.error(err);
-      setError(err instanceof Error ? err.message : "Failed to process uploaded CSV");
-    } finally {
-      setIsLoading(false);
-      const elapsed = Date.now() - startTime;
-      const remaining = Math.max(0, 550 - elapsed);
-      setTimeout(() => {
-        setIsTransitioning(false);
-      }, remaining);
+  const toggleAll = (on: boolean) => {
+    const next: Record<string, boolean> = {};
+    flagged.forEach((m) => (next[m.merchant_name] = on));
+    setPicked(next);
+    if (on) setChartOpen(true);
+  };
+
+  const select = (m: MerchantAudit) => {
+    setSelectedName(m.merchant_name);
+    if (window.matchMedia("(max-width: 1023px)").matches) {
+      requestAnimationFrame(() =>
+        document.getElementById("charge-details")?.scrollIntoView({
+          behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+          block: "start",
+        })
+      );
     }
   };
 
-  const handleToggleKillSwitch = (merchantName: string) => {
-    setToggledKillSwitches((prev) => ({
-      ...prev,
-      [merchantName]: !prev[merchantName],
-    }));
-  };
-
-  const handleToggleAllLeaks = (killAll: boolean) => {
-    if (!auditData) return;
-    const nextState: Record<string, boolean> = { ...toggledKillSwitches };
-    auditData.merchants
-      .filter((m) => m.is_leak && m.merchant_category === "subscription_or_saas")
-      .forEach((m) => {
-        nextState[m.merchant_name] = killAll;
+  const requestDraft = async (m: MerchantAudit, kind: DraftKind) => {
+    const existing = drafts[m.merchant_name];
+    if (existing?.status === "done" && existing.data) {
+      setDrafts((d) => ({ ...d, [m.merchant_name]: { ...existing, kind } }));
+      return;
+    }
+    setDrafts((d) => ({ ...d, [m.merchant_name]: { status: "loading", kind } }));
+    try {
+      const data = await draftAction({
+        merchant_name: m.merchant_name,
+        monthly_cost: m.monthly_cost,
+        merchant_category: m.merchant_category,
+        price_change_pct: m.price_change_pct,
+        historical_median: m.historical_median,
+        rule_flags: m.rule_flags,
+        raw_description_sample: m.raw_description_sample,
+        next_predicted_date: m.next_predicted_date,
+        tx_history: m.tx_history,
       });
-    setToggledKillSwitches(nextState);
+      setDrafts((d) => ({ ...d, [m.merchant_name]: { status: "done", kind: d[m.merchant_name]?.kind ?? kind, data } }));
+    } catch (err) {
+      console.error(err);
+      setDrafts((d) => ({ ...d, [m.merchant_name]: { status: "error", kind } }));
+    }
   };
 
-  // Reclaimed Monthly Savings dynamically calculated from active kill-switches
-  const reclaimedMonthlySavings = useMemo(() => {
-    if (!auditData) return 0;
-    return Object.entries(toggledKillSwitches).reduce((acc, [mName, isKilled]) => {
-      if (!isKilled) return acc;
-      const m = auditData.merchants.find((x) => x.merchant_name === mName);
-      return acc + (m ? m.monthly_cost : 0);
-    }, 0);
-  }, [auditData, toggledKillSwitches]);
-
-  // Annualized reclaimed cash
-  const reclaimedAnnualCash = useMemo(() => {
-    return reclaimedMonthlySavings * 12;
-  }, [reclaimedMonthlySavings]);
-
-  // Total monthly recurring burn from all identified subscriptions
-  const monthlyRecurringBurn = useMemo(() => {
-    if (!auditData) return 0;
-    return auditData.merchants
-      .filter((m) => m.rule_flags.includes("RECURRING_SUB") || m.is_leak)
-      .reduce((acc, m) => acc + m.monthly_cost, 0);
-  }, [auditData]);
-
-  // Extract raw sample strings for the 550ms transition scanline
-  const rawSampleLines = useMemo(() => {
-    if (!auditData || !auditData.merchants.length) return undefined;
-    const lines: string[] = [];
-    auditData.merchants.slice(0, 10).forEach((m) => {
-      if (m.tx_history && m.tx_history.length > 0) {
-        const lastTx = m.tx_history[m.tx_history.length - 1];
-        lines.push(`${lastTx.date} | ${lastTx.raw_description.padEnd(35, " ")} | $${lastTx.amount.toFixed(2)}`);
-      }
-    });
-    return lines.length ? lines : undefined;
-  }, [auditData]);
+  const sourceLabel = source === "upload" ? "Your file" : `Sample: ${sampleName(source ?? "") ?? "data"}`;
 
   return (
-    <div className="min-h-screen bg-[#F6F4EE] flex flex-col font-sans selection:bg-[#111315] selection:text-[#FDFCF9]">
-      {/* 1. Exposed Top Structural Bar */}
-      <LedgerHeader
-        currentPersona={currentPersona}
-        onSelectPersona={handleSelectPersona}
-        onUploadCsv={handleUploadCsv}
-        onOpenXRay={() => setIsXRayOpen(true)}
-        executionMode={auditData?.execution_mode || "MODEL: AWAITING AUDIT"}
-        inferenceMs={auditData?.inference_ms || 0}
-        rowsAnalyzed={auditData?.rows_processed || 0}
-        isLoading={isLoading}
+    <div className="min-h-screen bg-[#F6F4EE] flex flex-col font-sans text-[#111315]">
+      <AppHeader
+        source={view === "welcome" ? null : source}
+        uploadName={uploadName}
+        savingYearly={view === "results" ? savingYearly : 0}
+        busy={view === "loading"}
+        onHome={goHome}
+        onPickSample={(id) => id !== "upload" && loadSample(id)}
+        onUploadClick={browse}
+        onHowItWorks={() => setHowOpen(true)}
       />
 
-      {/* Error Notice */}
-      {error && (
-        <div className="bg-[#FCECE9] border-b border-[#C93B2B]/30 px-6 py-2.5 text-xs text-[#C93B2B] flex items-center justify-between font-mono">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>COMMUNICATION FAULT: {error}</span>
-          </div>
-          <button
-            onClick={() => loadAudit(currentPersona)}
-            className="underline uppercase font-bold hover:text-[#111315]"
-          >
-            Retry Audit
-          </button>
-        </div>
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".csv,text/csv"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) loadFile(file);
+          e.target.value = "";
+        }}
+      />
+
+      {view === "welcome" && <WelcomeScreen onTrySample={loadSample} onFile={loadFile} onBrowse={browse} />}
+
+      {view !== "welcome" && (
+        <main className="flex-1 w-full max-w-[1320px] mx-auto px-4 sm:px-8 pb-12">
+          {view === "loading" && (
+            <div className="pt-6">
+              <LoadingCard label={source === "upload" ? `Your file · ${uploadName ?? ""}` : sourceLabel} />
+            </div>
+          )}
+
+          {view === "error" && error?.kind === "server" && (
+            <div className="pt-6">
+              <ServerErrorCard onRetry={retry} onBack={goHome} technical={error.technical} />
+            </div>
+          )}
+
+          {view === "error" && error?.kind === "file" && (
+            <div className="pt-6">
+              <FileErrorCard fileName={uploadName} message={error.message} onChooseAnother={browse} onBack={goHome} />
+            </div>
+          )}
+
+          {view === "results" && audit && (
+            <>
+              <StepIndicator step={flagged.length ? step : 1} />
+              <ResultsSummary
+                sourceLabel={sourceLabel}
+                rows={audit.rows_processed}
+                dateRange={audit.summary?.date_range}
+                flaggedCount={flagged.length}
+                flaggedYearly={flaggedYearly}
+                fineCount={fineSubscriptions.length}
+                pickedCount={pickedList.length}
+                savingYearly={savingYearly}
+                onShowAll={() => setTab("everything")}
+              />
+              <div className="flex flex-wrap bg-[#FDFCF9] border border-t-0 border-[#DFDBD0]">
+                <ChargesList
+                  tab={tab}
+                  onTab={setTab}
+                  flagged={flagged}
+                  everything={everything}
+                  fineSubscriptions={fineSubscriptions}
+                  picked={picked}
+                  selectedName={selectedName}
+                  onSelect={select}
+                  onToggle={toggle}
+                  onToggleAll={toggleAll}
+                />
+                <ChargeDetails
+                  key={selected?.merchant_name ?? "none"}
+                  merchant={selected}
+                  draft={selected ? drafts[selected.merchant_name] : undefined}
+                  onDraft={requestDraft}
+                  classifierLabel={audit.models?.classifier}
+                />
+              </div>
+              {audit.forecast_90d?.length > 0 && (
+                <BalanceChart
+                  forecast={audit.forecast_90d}
+                  monthlySaving={savingYearly / 12}
+                  pickedCount={pickedList.length}
+                  open={chartOpen}
+                  onToggle={() => setChartOpen((v) => !v)}
+                />
+              )}
+            </>
+          )}
+        </main>
       )}
 
-      {/* 2. Full-Width Architectural Executive Summary Banner */}
-      <ExecutiveSummaryBanner
-        rowsAnalyzed={auditData?.rows_processed || 180}
-        flaggedCount={auditData?.summary.flagged_merchants_count || 0}
-        annualLeakEstimate={auditData?.summary.annual_projected_leak || 0}
-        monthlyRecurringBurn={monthlyRecurringBurn}
-        reclaimedAnnualCash={reclaimedAnnualCash}
-        threeYearCompoundedSaved={auditData?.summary.three_year_compounded_savings || 0}
-        classifierLabel={auditData?.models?.classifier}
-      />
-
-      {/* 3. Main 12-Column Swiss Grid Architecture */}
-      <main className="flex-1 w-full relative grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[#DFDBD0] border-b border-[#DFDBD0]">
-        {/* Crisp 550ms Raw-to-Refined Scanline Overlay */}
-        <CsvDeconstructTransition
-          isVisible={isTransitioning}
-          rawSampleLines={rawSampleLines}
-          sourceName={currentPersona.toUpperCase()}
-        />
-
-        {/* Left 7 Columns — The Interactive Audit Ledger Table */}
-        <section className="lg:col-span-7 bg-[#FDFCF9] flex flex-col min-h-[500px]">
-          <AuditLedgerTable
-            merchants={auditData?.merchants || []}
-            selectedMerchant={selectedMerchant}
-            onSelectMerchant={setSelectedMerchant}
-            toggledKillSwitches={toggledKillSwitches}
-            onToggleKillSwitch={handleToggleKillSwitch}
-            onToggleAllLeaks={handleToggleAllLeaks}
-          />
-        </section>
-
-        {/* Right 5 Columns — 90-Day TabPFN Runway Chart & Action Studio Drawer */}
-        <section className="lg:col-span-5 bg-[#FDFCF9] flex flex-col divide-y divide-[#DFDBD0] lg:sticky lg:top-0 lg:self-start">
-          {/* Top-Right: 90-Day Runway Forecast Chart */}
-          <RunwayForecastChart
-            forecastData={auditData?.forecast_90d || []}
-            reclaimedMonthlySavings={reclaimedMonthlySavings}
-          />
-
-          {/* Bottom-Right: Cancellation & Action Studio Drawer */}
-          <ActionStudioDrawer selectedMerchant={selectedMerchant} />
-        </section>
-      </main>
-
-      {/* 4. Architecture & Open-Weights X-Ray Modal */}
       <ArchitectureModal
-        isOpen={isXRayOpen}
-        onClose={() => setIsXRayOpen(false)}
-        rowsAnalyzed={auditData?.rows_processed || 0}
-        inferenceMs={auditData?.inference_ms || 0}
-        executionMode={auditData?.execution_mode || "MODEL: AWAITING AUDIT"}
-        currentPersona={currentPersona}
-        classifierLabel={auditData?.models?.classifier}
+        isOpen={howOpen}
+        onClose={() => setHowOpen(false)}
+        rowsAnalyzed={audit?.rows_processed || 0}
+        inferenceMs={audit?.inference_ms || 0}
+        executionMode={audit?.execution_mode || "Not run yet"}
+        currentPersona={source ?? "none"}
+        classifierLabel={audit?.models?.classifier}
       />
     </div>
   );
