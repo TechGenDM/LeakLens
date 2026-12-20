@@ -24,6 +24,7 @@ if _backend_parent not in sys.path:
     sys.path.insert(0, _backend_parent)
 
 from backend.pipeline.rules import analyze_transactions
+from backend.pipeline.ingest import normalize_statement, SIGN_CONVENTIONS
 from backend.pipeline.tabpfn_engine import get_tabpfn_engine
 from backend.pipeline.drafter import draft_action_bundle
 
@@ -114,16 +115,11 @@ async def startup_event():
 async def health_check():
     """Health check reporting system status, mode, and dataset presence."""
     engine = get_tabpfn_engine()
-    if engine.mode == "cloud_sandbox":
-        execution_mode = "Render Cloud Sandbox (TabPFN-3.5 Prior Engine)"
-    elif engine.mode == "local":
-        execution_mode = "Local Private Runtime (Offline Open-Weights)"
-    else:
-        execution_mode = "Prior Labs Cloud API"
     return {
         "status": "healthy",
         "timestamp": time.time(),
-        "execution_mode": execution_mode,
+        "execution_mode": engine.describe_execution_mode(),
+        "classifier_backend": engine.classifier_backend,
         "tabpfn_mode": engine.mode,
         "tabpfn_classifier_ready": engine.classifier_fitted,
         "datasets_available": [k for k in PERSONA_METADATA.keys() if (DATA_DIR / PERSONA_METADATA[k]["filename"]).exists()]
@@ -139,7 +135,11 @@ async def list_personas():
 @app.post("/api/audit")
 async def run_audit(
     persona_id: Optional[str] = Query(None, description="Preset persona id: persona_dev, persona_student, persona_freelancer"),
-    file: Optional[UploadFile] = File(None, description="Custom bank statement CSV file")
+    file: Optional[UploadFile] = File(None, description="Custom bank statement CSV file"),
+    sign_convention: str = Query(
+        "auto",
+        description="How the uploaded file signs amounts: auto, expenses_positive, or expenses_negative (typical bank export)",
+    ),
 ):
     """
     Main audit endpoint.
@@ -147,10 +147,16 @@ async def run_audit(
     Runs deterministic rules, TabPFN leak risk classifier, and 90-day cash runway regressor.
     """
     t_start = time.perf_counter()
+    if sign_convention not in SIGN_CONVENTIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid sign_convention '{sign_convention}'. Valid choices: {list(SIGN_CONVENTIONS)}",
+        )
 
     # 1. Load DataFrame
     df: Optional[pd.DataFrame] = None
     source_name = "custom_upload"
+    is_upload = False
 
     if persona_id:
         if persona_id not in PERSONA_METADATA:
@@ -171,7 +177,11 @@ async def run_audit(
     elif file:
         try:
             content = await file.read()
-            df = pd.read_csv(io.BytesIO(content))
+            try:
+                df = pd.read_csv(io.BytesIO(content), encoding="utf-8-sig")
+            except UnicodeDecodeError:
+                df = pd.read_csv(io.BytesIO(content), encoding="latin-1")
+            is_upload = True
             source_name = file.filename or "uploaded_statement.csv"
         except Exception as e:
             raise HTTPException(
@@ -190,7 +200,15 @@ async def run_audit(
                 detail="Either 'persona_id' query param or 'file' CSV upload must be provided."
             )
 
-    # 2. Deterministic Analysis
+    # 2. Map bank-specific columns and sign convention onto LeakLens' schema
+    try:
+        # Bundled persona files are always in LeakLens' own convention
+        convention = sign_convention if is_upload else "expenses_positive"
+        df = normalize_statement(df, sign_convention=convention)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+
+    # 3. Deterministic Analysis
     try:
         merchants, summary = analyze_transactions(df)
     except Exception as e:
@@ -217,16 +235,15 @@ async def run_audit(
     forecast_points, reg_ms = engine.forecast_cash_runway(df, monthly_leak_savings=total_monthly_leak)
 
     total_pipeline_ms = round((time.perf_counter() - t_start) * 1000, 2)
-    if engine.mode == "cloud_sandbox":
-        execution_mode = "Render Cloud Sandbox (TabPFN-3.5 Prior Engine)"
-    elif engine.mode == "local":
-        execution_mode = "Local Private Runtime (Offline Open-Weights)"
-    else:
-        execution_mode = "Prior Labs Cloud API"
+    execution_mode = engine.describe_execution_mode()
 
     return {
         "source": source_name,
         "execution_mode": execution_mode,
+        "models": {
+            "classifier": engine.last_classifier_backend,
+            "regressor": engine.last_regressor_backend,
+        },
         "rows_processed": summary["rows_processed"],
         "inference_ms": round(clf_ms + reg_ms, 2),
         "total_latency_ms": total_pipeline_ms,

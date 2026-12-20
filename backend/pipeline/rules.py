@@ -49,6 +49,29 @@ KNOWN_MERCHANT_MAP = {
     "SLACK": ("Slack", "subscription_or_saas"),
     "VERIZON": ("Verizon Internet", "subscription_or_saas"),
     "WEWORK": ("WeWork Coworking", "subscription_or_saas"),
+    "HULU": ("Hulu", "subscription_or_saas"),
+    "DISNEY PLUS": ("Disney+", "subscription_or_saas"),
+    "DISNEYPLUS": ("Disney+", "subscription_or_saas"),
+    "YOUTUBE PREMIUM": ("YouTube Premium", "subscription_or_saas"),
+    "YOUTUBEPREMIUM": ("YouTube Premium", "subscription_or_saas"),
+    "AMAZON PRIME": ("Amazon Prime", "subscription_or_saas"),
+    "PRIME VIDEO": ("Amazon Prime Video", "subscription_or_saas"),
+    "HBO MAX": ("Max", "subscription_or_saas"),
+    "PARAMOUNT": ("Paramount+", "subscription_or_saas"),
+    "PEACOCK": ("Peacock", "subscription_or_saas"),
+    "CHATGPT": ("ChatGPT Plus", "subscription_or_saas"),
+    "ANTHROPIC": ("Anthropic", "subscription_or_saas"),
+    "CLAUDE.AI": ("Claude", "subscription_or_saas"),
+    "MIDJOURNEY": ("Midjourney", "subscription_or_saas"),
+    "CANVA": ("Canva", "subscription_or_saas"),
+    "DUOLINGO": ("Duolingo", "subscription_or_saas"),
+    "AUDIBLE": ("Audible", "subscription_or_saas"),
+    "PLANET FITNESS": ("Planet Fitness", "subscription_or_saas"),
+    "VERCEL": ("Vercel", "subscription_or_saas"),
+    "HEROKU": ("Heroku", "subscription_or_saas"),
+    "DIGITALOCEAN": ("DigitalOcean", "subscription_or_saas"),
+    "1PASSWORD": ("1Password", "subscription_or_saas"),
+    "GRAMMARLY": ("Grammarly", "subscription_or_saas"),
     # Essential Living / Point-of-Sale
     "CON EDISON": ("Con Edison Utilities", "essential_living"),
     "APARTMENT RENT": ("Apartment Rent", "essential_living"),
@@ -84,14 +107,36 @@ ESSENTIAL_KEYWORDS = [
     "GROCERY", "GROCERIES", "MARKET", "FOODS", "CAFE", "COFFEE", "TEA",
     "PHARMACY", "CLINIC", "HEALTH", "RESTAURANT", "DINING", "PIZZA",
     "BURGER", "TACOS", "BAKERY", "TRANSIT", "CLIPPER", "METRO", "TAXI",
-    "AIRLINES", "AIRBNB", "HOTEL", "TAX", "LAUNDRY", "LAUNDROMAT", "BOOKSTORE"
+    "AIRLINES", "AIRBNB", "HOTEL", "TAX", "LAUNDRY", "LAUNDROMAT", "BOOKSTORE",
+    # Transfers, debt and insurance are recurring but are not cancellable subscriptions
+    "MORTGAGE", "LOAN", "INSURANCE", "TRANSFER", "ZELLE", "VENMO", "ATM", "PAYROLL",
+    "CREDIT CARD", "AUTOPAY", "TUITION"
 ]
+
+# Merchants that are not in the map above and match no keyword are "unknown". They are
+# promoted to subscriptions in analyze_transactions() when they bill on a regular cadence,
+# and treated as everyday spending otherwise.
+UNKNOWN_CATEGORY = "unknown"
+# Recurring charges above this amount (per charge) are more likely rent or loan payments
+# than subscriptions, so they are not promoted automatically.
+MAX_AUTO_SUBSCRIPTION_AMOUNT = 1000.0
+
+
+def _contains_token(text: str, token: str, allow_suffix: bool = False) -> bool:
+    """
+    True when token appears in text as a whole word, so 'TEA' does not match 'STEAM'
+    and 'AWS' does not match 'LAWSON'. With allow_suffix, the token only needs to start
+    a word ('TRADER JOE' matches 'TRADER JOES').
+    """
+    tail = "" if allow_suffix else r"(?![A-Z0-9])"
+    return re.search(rf"(?<![A-Z0-9]){re.escape(token)}{tail}", text) is not None
 
 def clean_and_categorize_merchant(raw_desc: str) -> Tuple[str, str]:
     """
     Normalizes a messy bank description into canonical merchant name and merchant_category:
     - 'essential_living': food, coffee, groceries, rent, utilities, pharmacy, transit.
     - 'subscription_or_saas': software, cloud, APIs, domains, streaming, delivery passes.
+    - 'unknown': not recognised; decided later from billing cadence.
     """
     if not isinstance(raw_desc, str) or not raw_desc.strip():
         return "Unknown Merchant", "essential_living"
@@ -100,12 +145,12 @@ def clean_and_categorize_merchant(raw_desc: str) -> Tuple[str, str]:
 
     # 1. Check known merchant dictionary first
     for key, (canonical, category) in KNOWN_MERCHANT_MAP.items():
-        if key in text:
+        if _contains_token(text, key, allow_suffix=True):
             return canonical, category
 
     # 2. Check essential living keywords
     for keyword in ESSENTIAL_KEYWORDS:
-        if keyword in text:
+        if _contains_token(text, keyword):
             cleaned = clean_merchant_string(text)
             return cleaned, "essential_living"
 
@@ -118,11 +163,11 @@ def clean_and_categorize_merchant(raw_desc: str) -> Tuple[str, str]:
         "GITHUB", "GITLAB", "VEC", "DATABASE", "PASS", "PRO", "PLUS", "AUTH",
         "DOMAINS", "RNW", "RENEWAL", "SUBSCRIPTION"
     ]
-    if any(ind in text for ind in saas_indicators):
+    if any(_contains_token(text, ind) for ind in saas_indicators):
         return cleaned, "subscription_or_saas"
 
-    # Default to essential_living for unknown retail/POS purchases
-    return cleaned, "essential_living"
+    # Unknown merchant: analyze_transactions() decides from the billing cadence
+    return cleaned, UNKNOWN_CATEGORY
 
 def clean_merchant_string(text: str) -> str:
     """Helper to strip prefixes, store IDs, and noise."""
@@ -174,7 +219,10 @@ def analyze_transactions(df: pd.DataFrame) -> Tuple[List[Dict[str, Any]], Dict[s
     if "date" not in df_clean.columns or "raw_description" not in df_clean.columns or "amount" not in df_clean.columns:
         raise ValueError("CSV must contain 'date', 'raw_description', and 'amount' columns")
 
-    df_clean["date"] = pd.to_datetime(df_clean["date"])
+    df_clean["date"] = pd.to_datetime(df_clean["date"], errors="coerce", format="mixed")
+    df_clean = df_clean[df_clean["date"].notna()]
+    if df_clean.empty:
+        raise ValueError("No rows with a readable date were found")
     df_clean["amount"] = pd.to_numeric(df_clean["amount"], errors="coerce").fillna(0.0)
     df_clean = df_clean.sort_values(by="date", ascending=True)
 
@@ -183,7 +231,16 @@ def analyze_transactions(df: pd.DataFrame) -> Tuple[List[Dict[str, Any]], Dict[s
     expenses_df = df_clean[expense_mask].copy()
 
     if expenses_df.empty:
-        return [], {"total_expenses": 0.0, "total_charges": 0, "rows_processed": len(df_clean)}
+        return [], {
+            "rows_processed": len(df_clean),
+            "total_merchants": 0,
+            "total_expense_volume": 0.0,
+            "global_mean_amount": 0.0,
+            "date_range": {
+                "start": df_clean["date"].min().strftime("%Y-%m-%d"),
+                "end": df_clean["date"].max().strftime("%Y-%m-%d"),
+            },
+        }
 
     # Global amount stats for amount_zscore
     global_mean_amt = float(expenses_df["amount"].mean())
@@ -224,6 +281,22 @@ def analyze_transactions(df: pd.DataFrame) -> Tuple[List[Dict[str, Any]], Dict[s
         else:
             cadence_days = 0.0
             cadence_regularity = 0.0
+
+        # Unknown merchants: 3+ charges on a weekly or monthly cadence at a steady price
+        # (the earlier charges within 10% of each other) look like a subscription.
+        # Only the latest charge may differ, so price hikes can still be flagged.
+        if category == UNKNOWN_CATEGORY:
+            prior = amounts[:-1]
+            prior_median = float(np.median(prior)) if prior else 0.0
+            steady_price = prior_median > 0 and all(abs(a - prior_median) <= 0.10 * prior_median for a in prior)
+            looks_recurring = (
+                tx_count >= 3
+                and cadence_regularity >= 0.70
+                and (6 <= cadence_days <= 8 or 25 <= cadence_days <= 35)
+                and latest_amount <= MAX_AUTO_SUBSCRIPTION_AMOUNT
+                and steady_price
+            )
+            category = "subscription_or_saas" if looks_recurring else "essential_living"
 
         # Price drift
         if tx_count >= 2:

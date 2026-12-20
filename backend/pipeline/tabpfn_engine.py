@@ -79,6 +79,11 @@ class TabPFNEngine:
 
         self.classifier = None
         self.classifier_fitted = False
+        # Human-readable name of the model that actually fitted, e.g. "TabPFN (local)" or
+        # "RandomForest (fallback)". Reported to the UI so labels match what really ran.
+        self.classifier_backend = "none"
+        self.last_classifier_backend = "none"
+        self.last_regressor_backend = "none"
         self.device = "cpu"
         self._init_models()
 
@@ -109,6 +114,7 @@ class TabPFNEngine:
                     self.classifier = RandomForestClassifier(n_estimators=30, random_state=42)
                     self.classifier.fit(X_seed, y_seed)
                     self.classifier_fitted = True
+                    self.classifier_backend = "RandomForest (fallback, TabPFN off)"
                     fit_ms = (time.perf_counter() - t0) * 1000
                     logger.info(f"Sandbox Prior Classifier fitted on {len(seed_df)} seed rows in {fit_ms:.1f}ms (<25MB RAM)")
                 return
@@ -131,6 +137,7 @@ class TabPFNEngine:
                 y_seed = seed_df["label_is_leak"].values
                 self.classifier.fit(X_seed, y_seed)
                 self.classifier_fitted = True
+                self.classifier_backend = "TabPFN (Prior Labs API)" if self.mode == "client" else "TabPFN (local)"
                 fit_ms = (time.perf_counter() - t0) * 1000
                 logger.info(f"TabPFNClassifier successfully fitted on {len(seed_df)} seed rows in {fit_ms:.1f}ms")
             else:
@@ -156,11 +163,13 @@ class TabPFNEngine:
         ])
 
         probabilities = None
+        self.last_classifier_backend = "GradientBoosting (fallback, TabPFN unavailable)"
 
         if self.classifier_fitted and self.classifier is not None:
             try:
                 probs = self.classifier.predict_proba(X_test)
                 probabilities = probs[:, 1]
+                self.last_classifier_backend = self.classifier_backend
             except Exception as e:
                 logger.warning(f"TabPFNClassifier predict_proba failed: {e}. Executing calibrated fallback.")
                 probabilities = None
@@ -203,6 +212,11 @@ class TabPFNEngine:
         df["date"] = pd.to_datetime(df["date"])
         df["amount"] = pd.to_numeric(df["amount"], errors="coerce").fillna(0.0)
         df = df.sort_values(by="date")
+
+        if "balance_after" in df.columns:
+            df["balance_after"] = pd.to_numeric(df["balance_after"], errors="coerce").ffill().bfill()
+            if df["balance_after"].isna().all():
+                df = df.drop(columns=["balance_after"])
 
         start_date = df["date"].min()
         end_date = df["date"].max()
@@ -303,6 +317,7 @@ class TabPFNEngine:
         """Runs TabPFNRegressor with quantiles [0.1, 0.5, 0.9] or data-driven empirical fallback."""
         if self.is_cloud_sandbox and not self.api_key:
             # Render Cloud Sandbox (512MB RAM without API key): empirical residual quantile regression
+            self.last_regressor_backend = "Linear trend + residual quantiles (fallback, TabPFN off)"
             n = len(X_hist)
             t = np.arange(n)
             slope, intercept = np.polyfit(t, y_hist, 1)
@@ -331,9 +346,11 @@ class TabPFNEngine:
 
             reg.fit(X_hist, y_hist)
             quantiles = reg.predict(X_future, output_type="quantiles", quantiles=[0.1, 0.5, 0.9])
+            self.last_regressor_backend = "TabPFN (Prior Labs API)" if self.mode == "client" else "TabPFN (local)"
             return quantiles[0], quantiles[1], quantiles[2]
         except Exception as e:
             logger.warning(f"TabPFNRegressor failed: {e}. Using empirical residual quantile regression.")
+            self.last_regressor_backend = "Linear trend + residual quantiles (fallback, TabPFN unavailable)"
             n = len(X_hist)
             t = np.arange(n)
             slope, intercept = np.polyfit(t, y_hist, 1)
@@ -348,6 +365,14 @@ class TabPFNEngine:
             p10 = future_base + p10_offset
             p90 = future_base + p90_offset
             return p10, p50, p90
+
+    def describe_execution_mode(self) -> str:
+        """One-line label for the UI describing the models that served the last request."""
+        clf = self.last_classifier_backend if self.last_classifier_backend != "none" else self.classifier_backend
+        if clf.startswith("TabPFN") and self.last_regressor_backend.startswith("TabPFN"):
+            return "Prior Labs TabPFN API" if self.mode == "client" else "Local TabPFN (open weights)"
+        return f"Fallback models (TabPFN off): {clf.split(' (')[0]} classifier"
+
 
 # Singleton instance
 _engine_instance = None

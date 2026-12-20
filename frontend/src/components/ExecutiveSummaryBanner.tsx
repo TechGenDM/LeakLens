@@ -11,6 +11,7 @@ interface ExecutiveSummaryBannerProps {
   monthlyRecurringBurn: number;
   reclaimedAnnualCash: number;
   threeYearCompoundedSaved: number;
+  classifierLabel?: string;
 }
 
 export const ExecutiveSummaryBanner: React.FC<ExecutiveSummaryBannerProps> = ({
@@ -20,6 +21,7 @@ export const ExecutiveSummaryBanner: React.FC<ExecutiveSummaryBannerProps> = ({
   monthlyRecurringBurn,
   reclaimedAnnualCash,
   threeYearCompoundedSaved,
+  classifierLabel,
 }) => {
   // Animated spring odometer for reclaimed annual cash
   const springReclaimed = useSpring(reclaimedAnnualCash, {
@@ -72,7 +74,7 @@ export const ExecutiveSummaryBanner: React.FC<ExecutiveSummaryBannerProps> = ({
           </h2>
 
           <p className="mt-4 text-xs text-[#5A5D64] font-sans leading-relaxed">
-            Every subscription scored via TabPFN-3.5 prior-data distributions. Toggle the tactile kill-switches below to update your runway in real time.
+            Every subscription scored by {classifierLabel ? <span className="font-mono">{classifierLabel}</span> : "the leak classifier"}. Toggle the tactile kill-switches below to update your runway in real time.
           </p>
         </div>
 

@@ -10,6 +10,7 @@ interface ArchitectureModalProps {
   inferenceMs: number;
   executionMode: string;
   currentPersona: string;
+  classifierLabel?: string;
 }
 
 export const ArchitectureModal: React.FC<ArchitectureModalProps> = ({
@@ -19,6 +20,7 @@ export const ArchitectureModal: React.FC<ArchitectureModalProps> = ({
   inferenceMs,
   executionMode,
   currentPersona,
+  classifierLabel,
 }) => {
   // Close on Escape key
   useEffect(() => {
@@ -96,10 +98,10 @@ export const ArchitectureModal: React.FC<ArchitectureModalProps> = ({
           </div>
 
           <div>
-            <span className="text-[10px] text-[#5A5D64] block">FOUNDATION BACKBONE</span>
+            <span className="text-[10px] text-[#5A5D64] block">CLASSIFIER IN USE</span>
             <span className="font-bold text-[#111315] flex items-center gap-1">
               <CheckCircle2 className="w-3 h-3 text-[#0D6E52] shrink-0" />
-              Prior Labs TabPFN-3.5
+              {classifierLabel || "Not run yet"}
             </span>
           </div>
         </div>
@@ -154,6 +156,9 @@ export const ArchitectureModal: React.FC<ArchitectureModalProps> = ({
             </div>
             <p className="text-xs text-[#5A5D64] leading-relaxed">
               LeakLens employs <strong>TabPFN</strong>—the groundbreaking Prior-Data Fitted Network transformer trained offline on millions of synthetic tabular datasets. Without gradient descent fine-tuning, it performs instant Bayesian inference in a single forward pass.
+            </p>
+            <p className="text-xs text-[#5A5D64] leading-relaxed">
+              When TabPFN weights or a Prior Labs API key are not available (for example on the free Render deployment), LeakLens falls back to a RandomForest classifier and a linear trend forecast. The header and the <strong>Classifier in use</strong> field above always show which model actually ran.
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono">

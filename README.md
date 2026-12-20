@@ -73,12 +73,12 @@ Most people and small teams don't go broke from catastrophic losses—they bleed
 A major flaw in naive LLM financial apps is flagging everyday point-of-sale living expenses (e.g., eating at Chipotle twice in one month or buying groceries at Whole Foods) as "duplicate subscriptions" and generating nonsensical FTC cancellation letters for your landlord.
 
 **LeakLens enforces strict domain rules:**
-1. **Semantic Partitioning:** Transactions are partitioned into `essential_living` (Rent, Con Edison Utilities, Whole Foods, Trader Joe's, Target, Chipotle, Transit) versus `subscription_or_saas` (OpenAI, Pinecone, Render, Figma, WeWork, GitHub).
+1. **Semantic Partitioning:** Transactions are partitioned into `essential_living` (Rent, Con Edison Utilities, Whole Foods, Trader Joe's, Target, Chipotle, Transit) versus `subscription_or_saas` (OpenAI, Pinecone, Render, Figma, WeWork, GitHub, Hulu, Netflix…). Merchant names are matched as whole words, so `STEAM` is not mistaken for a `TEA` shop.
+   * **Unlisted merchants** are classified by billing pattern: 3+ charges on a weekly or monthly cadence at a steady price (≤ $1,000 per charge) are treated as subscriptions, so a service LeakLens has never heard of can still be flagged for a price hike. Irregular spending stays `essential_living`.
 2. **Leak Flag Invariance:** Leak flags (`PRICE_HIKE`, `DUPLICATE_SAME_MONTH`, `TRIAL_CONVERSION`, `IDLE_INFRA_CREEP`) **only evaluate on subscriptions**. Point-of-sale expenses never receive leak flags or kill-switches.
-3. **Calibrated TabPFN Probabilities:**
-   * **Flagged SaaS Leaks:** `89.2% – 99.9%` calibrated leak probability.
-   * **Clean Subscriptions:** `< 14.0%` risk probability with a green `CLEAN RECURRING` badge.
-   * **Living Expenses:** `< 1.2%` probability with an `ESSENTIAL EXPENSE` badge and protected verification guidance.
+3. **Leak Probabilities:** each merchant's 9-feature vector is scored by the leak classifier, and merchants at ≥ 50% are counted as leaks. Which classifier runs depends on the environment, and the API reports it in `models.classifier`:
+   * **TabPFN (local or Prior Labs API)** when the `tabpfn` weights or a `PRIORLABS_API_KEY` are available.
+   * **RandomForest fallback** on the free Render deployment (no API key, 512 MB RAM). Flagged leaks there score roughly `53% – 100%`, so treat the percentages as a ranking, not a calibrated probability.
 
 ---
 
@@ -86,9 +86,11 @@ A major flaw in naive LLM financial apps is flagging everyday point-of-sale livi
 
 | Persona Preset | Scenario Description | Detected Leaks | Projected Annual Leak |
 | :--- | :--- | :--- | :--- |
-| **01 / Indie Dev SaaS Bleed** | Solo founder running an AI MVP with creeping cloud infra and forgotten domains | **OpenAI API** (+188.6% price hike), **Pinecone** ($70/mo idle vector DB), **Render** (+52.6% price hike), **GitHub Copilot** (duplicate cycle billing), **Namecheap** ($64.98 surprise annual auto-renewal) | **$3,225.36 / yr** |
-| **02 / Student Trial Creep** | Student bank account with converted trial authorizations and campus living | **Coursera** ($1.00 temp auth converted to $59.00/mo recurring subscription) | **$708.00 / yr** |
-| **03 / Freelancer Cashflow** | Design consultant with lumpy client wire inflows and creeping seat licenses | **Figma** (+200% seat price hike: $15 → $45), **Notion AI** (creeping add-on), **WeWork Coworking** ($375/mo idle dedicated desk) | **$5,280.00 / yr** |
+| **01 / Indie Dev SaaS Bleed** | Solo founder running an AI MVP with creeping cloud infra and forgotten domains | **OpenAI API** (+188.6% price hike), **Pinecone** ($70/mo idle vector DB), **Render** (+52.6% price hike), **GitHub Copilot** (duplicate cycle billing), **Namecheap** ($64.98 surprise annual auto-renewal) | **$2,510.64 / yr** |
+| **02 / Student Trial Creep** | Student bank account with converted trial authorizations and campus living | **Coursera** ($1.00 temp auth converted to $59.00/mo), **Chegg Study** (+37.6% price hike), **Xbox Game Pass** (+33.4% price hike), **Uber One** (duplicate cycle billing) | **$1,331.16 / yr** |
+| **03 / Freelancer Cashflow** | Design consultant with lumpy client wire inflows and creeping seat licenses | **Figma** (+200% seat price hike: $15 → $45), **Notion AI** (+33.3% creeping add-on), **WeWork Coworking** ($375/mo idle dedicated desk) | **$5,280.00 / yr** |
+
+*Figures are the API output with the fallback models (the Render deployment) and are checked by `backend/tests/test_api.py`. With TabPFN enabled the flagged set can differ slightly, since each merchant needs ≥ 50% leak probability.*
 
 ---
 
@@ -136,6 +138,7 @@ uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
 * Backend health check: `http://localhost:8000/api/health`
 * Interactive API docs: `http://localhost:8000/docs`
+* Run the tests: `pip install -r backend/requirements-dev.txt && python -m pytest backend/tests` (from the repo root; uses the lightweight fallback models)
 
 ### 3. Frontend Setup (Next.js 15)
 In a new terminal window:
@@ -166,10 +169,17 @@ LeakLens includes a production-ready **`render.yaml`** deployment blueprint that
 
 ### `POST /api/audit`
 Audits raw statement rows from either a preset persona or an uploaded custom CSV.
-* **Query Parameters:** `persona_id` (`persona_dev`, `persona_student`, `persona_freelancer`)
+* **Query Parameters:** `persona_id` (`persona_dev`, `persona_student`, `persona_freelancer`), `sign_convention` (`auto` default, `expenses_positive`, `expenses_negative`)
 * **Form Multipart:** `file` (`.csv`)
+* **Uploaded CSV format:** most bank and card exports work as-is.
+  * **Date:** `Date`, `Transaction Date`, `Posted Date`, `Posting Date`, `Value Date`…
+  * **Description:** `Description`, `Memo`, `Payee`, `Name`, `Narration`, `Details`…
+  * **Amount:** a single `Amount` column, or separate `Debit`/`Credit` (`Withdrawal`/`Deposit`, `Money Out`/`Money In`) columns. A `Type` column of `DR`/`CR` is also understood.
+  * **Balance (optional):** `Balance`, `Running Balance`, `Balance After`.
+  * Money strings like `$1,234.50`, `(45.00)` and `45.00-` are parsed. With `sign_convention=auto`, if most amounts are negative the file is treated as bank-style (debits negative) and flipped to LeakLens' internal convention (expenses positive).
 * **Response:**
   * `summary`: `total_monthly_leak`, `annual_projected_leak`, `three_year_compounded_savings`
+  * `execution_mode` and `models` (`classifier`, `regressor`): the models that actually served the request
   * `merchants`: Array of scored merchant audits with `tabpfn_leak_prob`, `rule_flags`, and `merchant_category`
   * `forecast_90d`: 13-week quantile runway points (`p10`, `p50`, `p90`, `reclaimed_p50`)
 
