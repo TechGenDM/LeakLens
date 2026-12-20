@@ -37,8 +37,13 @@
   --ochre-tint: #FEF3C7;
 }
 
-* {
-  border-color: var(--hairline);
+/* In a layer so Tailwind border-color utilities (e.g. border-[#0D6E52]) can override it. */
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--hairline);
+  }
 }
 
 body {
@@ -51,4 +56,9 @@ body {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+@keyframes leaklens-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
 }
