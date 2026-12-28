@@ -1,29 +1,30 @@
 import type { Metadata } from "next";
-import { Instrument_Serif, Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
+import { Instrument_Serif, Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
 const instrumentSerif = Instrument_Serif({
-  variable: "--font-serif",
+  variable: "--font-instrument",
   subsets: ["latin"],
   weight: "400",
   style: ["normal", "italic"],
 });
 
-const plusJakartaSans = Plus_Jakarta_Sans({
-  variable: "--font-sans",
+const inter = Inter({
+  variable: "--font-inter",
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
 });
 
 const jetbrainsMono = JetBrains_Mono({
-  variable: "--font-mono",
+  variable: "--font-jetbrains",
   subsets: ["latin"],
   weight: ["400", "500", "600"],
 });
 
 export const metadata: Metadata = {
-  title: "LeakLens: find forgotten subscriptions",
-  description: "Upload a bank statement and LeakLens spots forgotten subscriptions, price hikes and double charges, then helps you cancel them.",
+  title: "LEAKLENS — Free Subscription Checkup",
+  description:
+    "Give us a bank statement and we'll spot forgotten subscriptions, silent price hikes, and double charges, then help you cancel them in a minute.",
 };
 
 export default function RootLayout({
@@ -34,9 +35,9 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${instrumentSerif.variable} ${plusJakartaSans.variable} ${jetbrainsMono.variable} h-full`}
+      className={`${instrumentSerif.variable} ${inter.variable} ${jetbrainsMono.variable} scroll-smooth`}
     >
-      <body className="min-h-full flex flex-col bg-[#F6F4EE] text-[#111315] antialiased selection:bg-[#111315] selection:text-[#FDFCF9]">
+      <body className="selection:bg-emerald/15 selection:text-emerald-hover min-h-screen flex flex-col pb-20 min-[900px]:pb-0">
         {children}
       </body>
     </html>

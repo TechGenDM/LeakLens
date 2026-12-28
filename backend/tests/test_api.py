@@ -35,6 +35,13 @@ def test_bank_style_upload_flags_price_hike():
     assert merchants["Whole Foods Market"]["rule_flags"] == []
 
 
+def test_single_transaction_upload_does_not_crash():
+    csv = "Date,Details,Debit\n2026-10-03,OPENAI *API-USAGE,94.80\n"
+    res = client.post("/api/audit", files={"file": ("one.csv", csv)})
+    assert res.status_code == 200, res.text
+    assert res.json()["rows_processed"] == 1
+
+
 def test_unmappable_upload_gives_422_with_message():
     res = client.post("/api/audit", files={"file": ("bad.csv", "foo,bar\n1,2\n")})
     assert res.status_code == 422

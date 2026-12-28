@@ -320,7 +320,11 @@ class TabPFNEngine:
             self.last_regressor_backend = "Linear trend + residual quantiles (fallback, TabPFN off)"
             n = len(X_hist)
             t = np.arange(n)
-            slope, intercept = np.polyfit(t, y_hist, 1)
+            if n >= 2:
+                slope, intercept = np.polyfit(t, y_hist, 1)
+            else:
+                # A single day of history has no trend to fit: hold it flat.
+                slope, intercept = 0.0, float(y_hist[0]) if n else 0.0
             residuals = y_hist - (slope * t + intercept)
             future_t = n + np.arange(1, len(X_future) + 1) * 7
             future_base = slope * future_t + intercept
@@ -353,7 +357,11 @@ class TabPFNEngine:
             self.last_regressor_backend = "Linear trend + residual quantiles (fallback, TabPFN unavailable)"
             n = len(X_hist)
             t = np.arange(n)
-            slope, intercept = np.polyfit(t, y_hist, 1)
+            if n >= 2:
+                slope, intercept = np.polyfit(t, y_hist, 1)
+            else:
+                # A single day of history has no trend to fit: hold it flat.
+                slope, intercept = 0.0, float(y_hist[0]) if n else 0.0
             residuals = y_hist - (slope * t + intercept)
             future_t = n + np.arange(1, len(X_future) + 1) * 7
             future_base = slope * future_t + intercept
